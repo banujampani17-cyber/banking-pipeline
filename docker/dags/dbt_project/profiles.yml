@@ -1,0 +1,13 @@
+dbt_project:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: AJC80345.us-east-1
+      user: PIPELINE_USER
+      password: "BankingPass123!@#"
+      role: ACCOUNTADMIN
+      warehouse: BANK_WH
+      database: BANK_DW
+      schema: BRONZE
+      threads: 1

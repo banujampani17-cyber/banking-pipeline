@@ -103,7 +103,7 @@ def load_to_snowflake(**context):
     print(f"Connecting to Snowflake...")
     conn = snowflake.connector.connect(
         user='PIPELINE_USER',
-        password='BankPass123!',
+        password='BankingPass123!@#',
         account='AJC80345.us-east-1',
         warehouse='BANK_WH',
         database='BANK_DW',
@@ -114,30 +114,64 @@ def load_to_snowflake(**context):
     cur.execute("USE WAREHOUSE BANK_WH")
     cur.execute("USE DATABASE BANK_DW")
     cur.execute("USE SCHEMA BRONZE")
-    
+
     inserted = 0
+    skipped = 0
     for record in records:
         cur.execute("""
-            INSERT INTO BRONZE.RAW_CUSTOMERS
-            (id, name, email, operation)
-            VALUES (%s, %s, %s, %s)
+            MERGE INTO BRONZE.RAW_CUSTOMERS AS target
+            USING (
+                SELECT %s AS id, %s AS name,
+                       %s AS email, %s AS operation
+            ) AS source
+            ON target.id = source.id
+            WHEN NOT MATCHED THEN
+                INSERT (id, name, email, operation)
+                VALUES (source.id, source.name,
+                        source.email, source.operation)
         """, (
             record.get('id'),
             record.get('name'),
             record.get('email'),
             record.get('operation')
         ))
-        inserted += 1
-    
+
+        if cur.rowcount > 0:
+            inserted += 1
+        else:
+            skipped += 1
+
     conn.commit()
     cur.close()
     conn.close()
-    
-    print(f"✅ Inserted {inserted} records into Snowflake!")
+
+    print(f"✅ Inserted {inserted} new records!")
+    print(f"⏭️ Skipped {skipped} existing records!")
     return inserted
 
 def run_dbt():
-    print("Step 4: dbt Bronze → Silver → Gold coming next!")
+    import subprocess
+    
+    print("Running dbt models...")
+    
+    result = subprocess.run(
+        [
+            "/home/airflow/.local/bin/dbt",
+            "run",
+            "--project-dir", "/opt/airflow/dags/dbt_project",
+            "--profiles-dir", "/opt/airflow/dags/dbt_project"
+        ],
+        capture_output=True,
+        text=True
+    )
+    
+    print(result.stdout)
+    
+    if result.returncode != 0:
+        print(result.stderr)
+        raise Exception("dbt run failed!")
+    
+    print("✅ dbt Bronze → Silver → Gold complete!")
 
 with DAG(
     dag_id="banking_pipeline",
