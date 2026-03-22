@@ -6,52 +6,112 @@ import json
 def extract_from_kafka():
     from kafka import KafkaConsumer
     import json
-    
-    print("Connecting to Kafka...")
-    consumer = KafkaConsumer(
+    import base64
+
+    print("Connecting to Kafka — reading all 3 topics...")
+
+    topics = [
         'bankserver.public.customers',
+        'bankserver.public.accounts',
+        'bankserver.public.transactions'
+    ]
+
+    consumer = KafkaConsumer(
+        *topics,
         bootstrap_servers=['kafka:29092'],
         auto_offset_reset='earliest',
         consumer_timeout_ms=8000,
         value_deserializer=lambda x: json.loads(x.decode('utf-8'))
     )
-    
-    records = []
+
+    customers = []
+    accounts = []
+    transactions = []
+
     for message in consumer:
         try:
             payload = message.value.get('payload', {})
             after = payload.get('after', {})
             op = payload.get('op', '')
+            table = payload.get('source', {}).get('table', '')
+
             if after:
-                records.append({
-                    'id': after.get('id'),
-                    'name': after.get('name'),
-                    'email': after.get('email'),
-                    'operation': op
-                })
+                if table == 'customers':
+                    customers.append({
+                        'id': after.get('id'),
+                        'name': after.get('name'),
+                        'email': after.get('email'),
+                        'operation': op
+                    })
+
+                elif table == 'accounts':
+                    raw_balance = after.get('balance', 0)
+                    try:
+                        if isinstance(raw_balance, str):
+                            decoded = base64.b64decode(raw_balance)
+                            balance = int.from_bytes(decoded, byteorder='big') / 100.0
+                        else:
+                            balance = float(raw_balance)
+                    except:
+                        balance = 0.0
+
+                    accounts.append({
+                        'id': after.get('id'),
+                        'customer_id': after.get('customer_id'),
+                        'account_type': after.get('account_type'),
+                        'balance': balance,
+                        'operation': op
+                    })
+
+                elif table == 'transactions':
+                    raw_amount = after.get('amount', 0)
+                    try:
+                        if isinstance(raw_amount, str):
+                            decoded = base64.b64decode(raw_amount)
+                            amount = int.from_bytes(decoded, byteorder='big') / 100.0
+                        else:
+                            amount = float(raw_amount)
+                    except:
+                        amount = 0.0
+
+                    transactions.append({
+                        'id': after.get('id'),
+                        'account_id': after.get('account_id'),
+                        'amount': amount,
+                        'txn_type': after.get('txn_type'),
+                        'operation': op
+                    })
+
         except Exception as e:
             print(f"Error: {e}")
             continue
-    
+
     consumer.close()
-    print(f"Extracted {len(records)} records from Kafka!")
-    return records
+    print(f"✅ Customers: {len(customers)}")
+    print(f"✅ Accounts: {len(accounts)}")
+    print(f"✅ Transactions: {len(transactions)}")
+
+    return {
+        'customers': customers,
+        'accounts': accounts,
+        'transactions': transactions
+    }
 
 def save_to_minio(**context):
     import boto3
     import json
     from datetime import datetime
-    
-    records = context['task_instance'].xcom_pull(
+
+    data = context['task_instance'].xcom_pull(
         task_ids='extract_from_kafka'
     )
-    
-    if not records:
-        print("No records found!")
+
+    if not data:
+        print("No data found!")
         return None
-    
-    print(f"Saving {len(records)} records to MinIO...")
-    
+
+    print(f"Saving all 3 tables to MinIO...")
+
     s3_client = boto3.client(
         's3',
         endpoint_url='http://minio:9000',
@@ -59,33 +119,33 @@ def save_to_minio(**context):
         aws_secret_access_key='minioadmin',
         region_name='us-east-1'
     )
-    
-    filename = f"customers_{datetime.now().strftime('%Y_%m_%d_%H_%M_%S')}.json"
-    
+
+    filename = f"banking_data_{datetime.now().strftime('%Y_%m_%d_%H_%M_%S')}.json"
+
     s3_client.put_object(
         Bucket='banking-data',
-        Key=f"customers/{filename}",
-        Body=json.dumps(records, indent=2)
+        Key=f"all_tables/{filename}",
+        Body=json.dumps(data, indent=2)
     )
-    
-    print(f"✅ File saved to MinIO: customers/{filename}")
+
+    print(f"✅ File saved to MinIO: all_tables/{filename}")
     return filename
 
 def load_to_snowflake(**context):
     import snowflake.connector
     import json
     import boto3
-    
+
     filename = context['task_instance'].xcom_pull(
         task_ids='save_to_minio'
     )
-    
+
     if not filename:
         print("No file to load!")
         return
-    
+
     print(f"Reading {filename} from MinIO...")
-    
+
     s3_client = boto3.client(
         's3',
         endpoint_url='http://minio:9000',
@@ -93,13 +153,13 @@ def load_to_snowflake(**context):
         aws_secret_access_key='minioadmin',
         region_name='us-east-1'
     )
-    
+
     response = s3_client.get_object(
         Bucket='banking-data',
-        Key=f"customers/{filename}"
+        Key=f"all_tables/{filename}"
     )
-    records = json.loads(response['Body'].read().decode('utf-8'))
-    
+    data = json.loads(response['Body'].read().decode('utf-8'))
+
     print(f"Connecting to Snowflake...")
     conn = snowflake.connector.connect(
         user='PIPELINE_USER',
@@ -109,51 +169,94 @@ def load_to_snowflake(**context):
         database='BANK_DW',
         schema='BRONZE'
     )
-    
+
     cur = conn.cursor()
     cur.execute("USE WAREHOUSE BANK_WH")
     cur.execute("USE DATABASE BANK_DW")
     cur.execute("USE SCHEMA BRONZE")
 
-    inserted = 0
-    skipped = 0
-    for record in records:
+    # Load CUSTOMERS
+    cust_in = 0
+    cust_sk = 0
+    for r in data.get('customers', []):
         cur.execute("""
             MERGE INTO BRONZE.RAW_CUSTOMERS AS target
-            USING (
-                SELECT %s AS id, %s AS name,
-                       %s AS email, %s AS operation
-            ) AS source
-            ON target.id = source.id
+            USING (SELECT %s AS id, %s AS name,
+                          %s AS email, %s AS operation
+            ) AS source ON target.id = source.id
             WHEN NOT MATCHED THEN
                 INSERT (id, name, email, operation)
                 VALUES (source.id, source.name,
                         source.email, source.operation)
-        """, (
-            record.get('id'),
-            record.get('name'),
-            record.get('email'),
-            record.get('operation')
-        ))
-
+        """, (r.get('id'), r.get('name'),
+              r.get('email'), r.get('operation')))
         if cur.rowcount > 0:
-            inserted += 1
+            cust_in += 1
         else:
-            skipped += 1
+            cust_sk += 1
+
+    # Load ACCOUNTS
+    acc_in = 0
+    acc_sk = 0
+    for r in data.get('accounts', []):
+        cur.execute("""
+            MERGE INTO BRONZE.RAW_ACCOUNTS AS target
+            USING (SELECT %s AS id, %s AS customer_id,
+                          %s AS account_type,
+                          %s AS balance, %s AS operation
+            ) AS source ON target.id = source.id
+            WHEN NOT MATCHED THEN
+                INSERT (id, customer_id, account_type,
+                        balance, operation)
+                VALUES (source.id, source.customer_id,
+                        source.account_type,
+                        source.balance, source.operation)
+        """, (r.get('id'), r.get('customer_id'),
+              r.get('account_type'), r.get('balance'),
+              r.get('operation')))
+        if cur.rowcount > 0:
+            acc_in += 1
+        else:
+            acc_sk += 1
+
+    # Load TRANSACTIONS
+    txn_in = 0
+    txn_sk = 0
+    for r in data.get('transactions', []):
+        cur.execute("""
+            MERGE INTO BRONZE.RAW_TRANSACTIONS AS target
+            USING (SELECT %s AS id, %s AS account_id,
+                          %s AS amount, %s AS txn_type,
+                          %s AS operation
+            ) AS source ON target.id = source.id
+            WHEN NOT MATCHED THEN
+                INSERT (id, account_id, amount,
+                        txn_type, operation)
+                VALUES (source.id, source.account_id,
+                        source.amount, source.txn_type,
+                        source.operation)
+        """, (r.get('id'), r.get('account_id'),
+              r.get('amount'), r.get('txn_type'),
+              r.get('operation')))
+        if cur.rowcount > 0:
+            txn_in += 1
+        else:
+            txn_sk += 1
 
     conn.commit()
     cur.close()
     conn.close()
 
-    print(f"✅ Inserted {inserted} new records!")
-    print(f"⏭️ Skipped {skipped} existing records!")
-    return inserted
+    print(f"✅ Customers: {cust_in} inserted, {cust_sk} skipped")
+    print(f"✅ Accounts: {acc_in} inserted, {acc_sk} skipped")
+    print(f"✅ Transactions: {txn_in} inserted, {txn_sk} skipped")
+    return filename
 
 def run_dbt():
     import subprocess
-    
+
     print("Running dbt models...")
-    
+
     result = subprocess.run(
         [
             "/home/airflow/.local/bin/dbt",
@@ -164,13 +267,13 @@ def run_dbt():
         capture_output=True,
         text=True
     )
-    
+
     print(result.stdout)
-    
+
     if result.returncode != 0:
         print(result.stderr)
         raise Exception("dbt run failed!")
-    
+
     print("✅ dbt Bronze → Silver → Gold complete!")
 
 with DAG(
