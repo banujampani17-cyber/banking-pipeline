@@ -1,0 +1,57 @@
+name: dbt CI Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  dbt-test:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dbt
+        run: pip install dbt-snowflake
+
+      - name: Create profiles.yml
+        run: |
+          mkdir -p ~/.dbt
+          cat > ~/.dbt/profiles.yml << EOF
+          dbt_project:
+            target: dev
+            outputs:
+              dev:
+                type: snowflake
+                account: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+                user: ${{ secrets.SNOWFLAKE_USER }}
+                password: ${{ secrets.SNOWFLAKE_PASSWORD }}
+                role: ACCOUNTADMIN
+                warehouse: BANK_WH
+                database: BANK_DW
+                schema: BRONZE
+                threads: 1
+          EOF
+
+      - name: Run dbt debug
+        run: |
+          cd dbt_project
+          dbt debug
+
+      - name: Run dbt models
+        run: |
+          cd dbt_project
+          dbt run
+
+      - name: Run dbt tests
+        run: |
+          cd dbt_project
+          dbt test
