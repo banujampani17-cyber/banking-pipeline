@@ -2,6 +2,14 @@ from airflow import DAG
 from airflow.operators.python import PythonOperator
 from datetime import datetime
 import json
+import os
+
+# Secure — reads from environment variables
+SNOWFLAKE_ACCOUNT  = os.environ.get('SNOWFLAKE_ACCOUNT',  'AJC80345.us-east-1')
+SNOWFLAKE_USER     = os.environ.get('SNOWFLAKE_USER',     'PIPELINE_USER')
+SNOWFLAKE_PASSWORD = os.environ.get('SNOWFLAKE_PASSWORD', 'BankingPass123!@#')
+MINIO_ACCESS_KEY   = os.environ.get('MINIO_ACCESS_KEY',   'minioadmin')
+MINIO_SECRET_KEY   = os.environ.get('MINIO_SECRET_KEY',   'minioadmin')
 
 def extract_from_kafka():
     from kafka import KafkaConsumer
@@ -115,8 +123,8 @@ def save_to_minio(**context):
     s3_client = boto3.client(
         's3',
         endpoint_url='http://minio:9000',
-        aws_access_key_id='minioadmin',
-        aws_secret_access_key='minioadmin',
+        aws_access_key_id=MINIO_ACCESS_KEY,
+        aws_secret_access_key=MINIO_SECRET_KEY,
         region_name='us-east-1'
     )
 
@@ -149,8 +157,8 @@ def load_to_snowflake(**context):
     s3_client = boto3.client(
         's3',
         endpoint_url='http://minio:9000',
-        aws_access_key_id='minioadmin',
-        aws_secret_access_key='minioadmin',
+        aws_access_key_id=MINIO_ACCESS_KEY,
+        aws_secret_access_key=MINIO_SECRET_KEY,
         region_name='us-east-1'
     )
 
@@ -162,9 +170,9 @@ def load_to_snowflake(**context):
 
     print(f"Connecting to Snowflake...")
     conn = snowflake.connector.connect(
-        user='PIPELINE_USER',
-        password='BankingPass123!@#',
-        account='AJC80345.us-east-1',
+        user=SNOWFLAKE_USER,
+        password=SNOWFLAKE_PASSWORD,
+        account=SNOWFLAKE_ACCOUNT,
         warehouse='BANK_WH',
         database='BANK_DW',
         schema='BRONZE'
@@ -307,3 +315,4 @@ with DAG(
     )
 
     task1 >> task2 >> task3 >> task4
+    

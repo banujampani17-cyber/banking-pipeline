@@ -3,21 +3,42 @@ import snowflake.connector
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import os
 
-# Page config
+# ── SECURITY — Login page ────────────────────────
+def check_password():
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
+    if not st.session_state.authenticated:
+        st.set_page_config(page_title="Banking Pipeline Login", page_icon="🔒")
+        st.title("🏦 Banking Pipeline Dashboard")
+        st.subheader("Please login to continue")
+        password = st.text_input("Password", type="password")
+        if st.button("Login"):
+            if password == os.environ.get('DASHBOARD_PASSWORD', 'Banking2024!'):
+                st.session_state.authenticated = True
+                st.rerun()
+            else:
+                st.error("Wrong password! Try again.")
+        st.info("This is a learning project with simulated banking data.")
+        st.stop()
+
+check_password()
+
+# ── PAGE CONFIG ───────────────────────────────────
 st.set_page_config(
     page_title="Banking Pipeline Dashboard",
     page_icon="🏦",
     layout="wide"
 )
 
-# Snowflake connection
+# ── SNOWFLAKE CONNECTION ──────────────────────────
 @st.cache_resource
 def get_connection():
     return snowflake.connector.connect(
-        user='PIPELINE_USER',
-        password='BankingPass123!@#',
-        account='AJC80345.us-east-1',
+        user=os.environ.get('SNOWFLAKE_USER', 'PIPELINE_USER'),
+        password=os.environ.get('SNOWFLAKE_PASSWORD', 'BankingPass123!@#'),
+        account=os.environ.get('SNOWFLAKE_ACCOUNT', 'AJC80345.us-east-1'),
         warehouse='BANK_WH',
         database='BANK_DW',
         schema='BRONZE'
@@ -61,7 +82,7 @@ Give a clear, concise answer in 2-3 sentences."""
     result = cur.fetchone()
     return result[0] if result else "No answer available"
 
-# ── SIDEBAR ──────────────────────────────────────
+# ── SIDEBAR ───────────────────────────────────────
 st.sidebar.title("🏦 Banking Pipeline")
 st.sidebar.markdown("---")
 page = st.sidebar.radio(
@@ -74,13 +95,16 @@ st.sidebar.success("✅ Postgres Connected")
 st.sidebar.success("✅ Kafka Running")
 st.sidebar.success("✅ Snowflake Connected")
 st.sidebar.success("✅ Cortex AI Ready")
+st.sidebar.markdown("---")
+if st.sidebar.button("Logout"):
+    st.session_state.authenticated = False
+    st.rerun()
 
 # ── PAGE 1: LIVE DASHBOARD ────────────────────────
 if page == "📊 Live Dashboard":
     st.title("📊 Banking Pipeline — Live Dashboard")
-    st.markdown("Real-time data from your complete pipeline!")
+    st.markdown("Simulated banking data from end-to-end pipeline!")
 
-    # Metric cards
     col1, col2, col3, col4 = st.columns(4)
 
     total_customers = run_query("SELECT COUNT(*) AS cnt FROM BRONZE.RAW_CUSTOMERS")
@@ -95,7 +119,6 @@ if page == "📊 Live Dashboard":
 
     st.markdown("---")
 
-    # Charts row
     col1, col2 = st.columns(2)
 
     with col1:
@@ -131,10 +154,9 @@ if page == "📊 Live Dashboard":
 
     st.markdown("---")
 
-    # Transaction chart
     st.subheader("Credit vs Debit Transactions")
     txn_data = run_query("""
-        SELECT TRANSACTION_LABEL, 
+        SELECT TRANSACTION_LABEL,
                COUNT(*) AS COUNT,
                ROUND(SUM(AMOUNT), 2) AS TOTAL_AMOUNT
         FROM BRONZE.GOLD_TRANSACTIONS
@@ -154,9 +176,8 @@ if page == "📊 Live Dashboard":
 # ── PAGE 2: AI CHAT ───────────────────────────────
 elif page == "🤖 AI Chat":
     st.title("🤖 AI Banking Analyst — Powered by Snowflake Cortex")
-    st.markdown("Ask any question about your banking data!")
+    st.markdown("Ask any question about your simulated banking data!")
 
-    # Get context data for AI
     summary = run_query("""
         SELECT
             (SELECT COUNT(*) FROM BRONZE.GOLD_CUSTOMERS) AS total_customers,
@@ -178,7 +199,6 @@ elif page == "🤖 AI Chat":
     Total Debits: ${summary['TOTAL_DEBITS'][0]}
     """
 
-    # Quick question buttons
     st.subheader("Quick Questions:")
     col1, col2, col3 = st.columns(3)
 
@@ -192,7 +212,6 @@ elif page == "🤖 AI Chat":
 
     st.markdown("---")
 
-    # Custom question
     st.subheader("Ask Your Own Question:")
     user_question = st.text_input(
         "Type your question here...",
@@ -207,7 +226,6 @@ elif page == "🤖 AI Chat":
         st.success("**AI Answer:**")
         st.write(answer)
 
-        # Show the data context used
         with st.expander("📊 Data used by AI"):
             st.code(context)
 
@@ -219,7 +237,7 @@ elif page == "👥 Customers":
     with col1:
         st.subheader("All Customers — Gold Layer")
         customers = run_query("""
-            SELECT ID, NAME, EMAIL, 
+            SELECT ID, NAME, EMAIL,
                    CUSTOMER_STATUS, LOADED_AT
             FROM BRONZE.GOLD_CUSTOMERS
             ORDER BY ID DESC
