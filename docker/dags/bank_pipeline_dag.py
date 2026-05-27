@@ -5,9 +5,9 @@ import json
 import os
 
 # Secure — reads from environment variables
-SNOWFLAKE_ACCOUNT  = os.environ.get('SNOWFLAKE_ACCOUNT',  'AJC80345.us-east-1')
-SNOWFLAKE_USER     = os.environ.get('SNOWFLAKE_USER',     'PIPELINE_USER')
-SNOWFLAKE_PASSWORD = os.environ.get('SNOWFLAKE_PASSWORD', 'BankingPass123!@#')
+SNOWFLAKE_ACCOUNT  = os.environ.get('SNOWFLAKE_ACCOUNT',  'UJLGSAK-BH18050')
+SNOWFLAKE_USER     = os.environ.get('SNOWFLAKE_USER',     'BANU')
+SNOWFLAKE_PASSWORD = os.environ.get('SNOWFLAKE_PASSWORD', 'Banutejajampani@123')
 MINIO_ACCESS_KEY   = os.environ.get('MINIO_ACCESS_KEY',   'minioadmin')
 MINIO_SECRET_KEY   = os.environ.get('MINIO_SECRET_KEY',   'minioadmin')
 
